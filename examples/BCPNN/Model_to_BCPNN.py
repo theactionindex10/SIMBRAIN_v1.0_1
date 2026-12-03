@@ -67,6 +67,9 @@ parser.add_argument("--seed", type=int, default=88192386)                 # engi
 parser.add_argument("--adc_range", type=float, default=0.2)               # ADC full scale for Pj and Pji as a fraction of Goff (Pi stays 1.0)
 parser.add_argument("--dac_bits", type=int, default=0)                    # DAC bit control for writing next trace update
 parser.add_argument("--pulse_mode", type=str, default='gap')             # gap = VTEAM inverted per cell per step; pair = fixed (vpos, vneg) per band
+parser.add_argument("--mlm_devices", type=int, nargs=3, default=[0, 0, 0])  # devices per trace cell for Pi Pj Pji (multi-device storage); 0 = one device
+parser.add_argument("--mlm_bits", type=int, default=8)                    # ADC bits per device in multi-device storage
+parser.add_argument("--mlm_cap", type=int, default=2500)                  # most pulses per device write in multi-device storage
 
 parser.set_defaults(plot=False, gpu=True)
 
@@ -229,6 +232,8 @@ class BCPNNMNISTModel:
                args.ADC_precision, 1.0 if args.ADC_rounding_function == 'floor' else 0.0,
                1.0 if args.pulse_mode == 'gap' else 0.0, adc_full_scale['Pi'], adc_full_scale['Pj'], adc_full_scale['Pji'],
                0.001, float(args.dac_bits)]                                                 # taupdt = timestep/taup of the P traces (pyMNIST: 0.001)
+        if any(args.mlm_devices):                                                           # multi-device storage: devices per cell (Pi, Pj, Pji), bits, pulse cap
+            dev += [float(n) for n in args.mlm_devices] + [float(args.mlm_bits), float(args.mlm_cap)]
         bands = {n: c['group_' + n].reshape(-1).astype(np.int32) for n in ('Pi', 'Pj', 'Pji')}
         vpos = {n: [float(q[0]) for q in v_pair[n].values()] for n in ('Pi', 'Pj', 'Pji')}
         vneg = {n: [float(q[1]) for q in v_pair[n].values()] for n in ('Pi', 'Pj', 'Pji')}
@@ -236,6 +241,8 @@ class BCPNNMNISTModel:
                                  vpos['Pi'], vneg['Pi'], vpos['Pj'], vneg['Pj'], vpos['Pji'], vneg['Pji'])
         print(f"memristor traces inside the engine: ihprj.memristor = {self.ihprj.memristor} | pulse mode {args.pulse_mode} "
               f"| ADC {args.ADC_precision} bits, DAC {args.dac_bits or 'continuous'} bits, full scale {adc_full_scale} | bands { {n: int(bands[n].max()) + 1 for n in bands} }")
+        if any(args.mlm_devices):
+            print(f"multi-device storage: devices per cell Pi/Pj/Pji = {args.mlm_devices}, {args.mlm_bits}-bit ADC per device, pulse cap {args.mlm_cap}")
 
 
     def _configure_ihprj(self):
@@ -413,6 +420,8 @@ def main():
     print(f"saved figures to: figures")
     
     print("\nResults")
+    if args.memristor_inference and any(args.mlm_devices):
+        print(f"device writes that hit the pulse cap: {model.ihprj.get_mlm_capped()}")
     print(f"train accuracy : {train_acc:.2f}%")
     print(f"test accuracy  : {test_acc:.2f}%")
     print("\nFin.")
