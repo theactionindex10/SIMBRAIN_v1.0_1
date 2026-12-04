@@ -35,7 +35,6 @@ from preprocess import MNISTDataset
 
 # ---- Fixed configuration: the validated memristor setup (2026-12-03/04). Not flags any more; the earlier experiments
 #      (ADC/DAC sweeps, single-device runs, 2/2/3 ...) stay reproducible with Model_to_BCPNN.py and its flags. ----
-MEMRISTOR_DEVICE = 'ideal'                   # entry of memristor_device_info.json
 WIRE_WIDTH = 200                             # nm, entry of wire_tech_info.json
 PULSE_MODE = 'gap'                           # VTEAM inverted per cell per step
 ADC_RANGE = {'Pi': 1.0, 'Pj': 0.2, 'Pji': 0.2}   # full scale of each trace (fraction of Goff)
@@ -54,11 +53,19 @@ parser.add_argument("--epochs-usup", type=int, default=5)            # unsupervi
 parser.add_argument("--epochs-sup", type=int, default=5)             # supervised (output layer) epochs
 parser.add_argument("--memristor_inference", type=int, default=1)    # 1: traces on memristors, 0: golden (digital) run
 parser.add_argument("--seed", type=int, default=88192386)            # engine RNG seed (Params.seed)
-# ---- Non-idealities (modelled in the engine, memmlm.h; SIMBRAIN definitions) ----
-parser.add_argument("--c2c_variation", type=int, default=0)          # 1: cycle-to-cycle variation on every device write
-parser.add_argument("--sigma_rel", type=float, default=None)         # its relative std (default: the device's sigma_relative)
-parser.add_argument("--sigma_abs", type=float, default=None)         # its absolute std in state units (default: sigma_absolute)
+# ---- Memristor device and non-idealities: SIMBRAIN's flags and meanings (strengths come from memristor_device_info.json);
+#      on/off flags take 0/1 (SIMBRAIN's type=bool would turn "False" on). Modelled in the engine (memmlm.h), not in Python. ----
+parser.add_argument("--memristor_device", type=str, default='ideal') # ideal, ferro, MF, CMS, or mine
+parser.add_argument("--c2c_variation", type=int, default=0)          # 1: cycle-to-cycle variation (sigma_relative, sigma_absolute)
+parser.add_argument("--d2d_variation", type=int, default=0)          # 0: none, 1: both, 2: Gon/Goff only, 3: nonlinearity only
+parser.add_argument("--stuck_at_fault", type=int, default=0)         # 1: stuck-at faults
+parser.add_argument("--retention_loss", type=int, default=0)         # 1: retention loss
+parser.add_argument("--aging_effect", type=int, default=0)           # 0: none, 1: equation 1, 2: equation 2
 args = parser.parse_args()
+MEMRISTOR_DEVICE = args.memristor_device
+_not_yet = [f for f in ('d2d_variation', 'stuck_at_fault', 'retention_loss', 'aging_effect') if getattr(args, f)]
+if _not_yet:
+    sys.exit(f"--{', --'.join(_not_yet)}: not modelled in the engine yet (only --c2c_variation is).")
 N_TRAIN, N_TEST = args.train, args.test
 EPOCHS_USUP, EPOCHS_SUP = args.epochs_usup, args.epochs_sup
 
@@ -208,8 +215,7 @@ class BCPNNMNISTModel:
                0.001, float(DAC_BITS)]                                                 # taupdt = timestep/taup of the P traces (pyMNIST: 0.001)
         if any(MLM_DEVICES):                                                           # multi-device storage: devices per cell (Pi, Pj, Pji), bits, pulse cap
             dev += [float(n) for n in MLM_DEVICES] + [float(MLM_BITS), float(MLM_CAP)]
-            sigma_rel = d['sigma_relative'] if args.sigma_rel is None else args.sigma_rel
-            sigma_abs = d['sigma_absolute'] if args.sigma_abs is None else args.sigma_abs
+            sigma_rel, sigma_abs = d['sigma_relative'], d['sigma_absolute']                # the device's fitted c2c
             dev += [float(args.c2c_variation), float(sigma_rel), float(sigma_abs), float(args.seed)]   # c2c on, stds, seed
         bands = {n: c['group_' + n].reshape(-1).astype(np.int32) for n in ('Pi', 'Pj', 'Pji')}
         vpos = {n: [float(q[0]) for q in v_pair[n].values()] for n in ('Pi', 'Pj', 'Pji')}
@@ -220,6 +226,7 @@ class BCPNNMNISTModel:
               f"| ADC {ADC_PRECISION} bits, DAC {DAC_BITS or 'continuous'} bits, full scale {adc_full_scale} | bands { {n: int(bands[n].max()) + 1 for n in bands} }")
         if any(MLM_DEVICES):
             print(f"multi-device storage: devices per cell Pi/Pj/Pji = {MLM_DEVICES}, {MLM_BITS}-bit ADC per device, pulse cap {MLM_CAP}")
+            print(f"memristor device: {MEMRISTOR_DEVICE}")
             if args.c2c_variation:
                 print(f"cycle-to-cycle variation: sigma_rel {sigma_rel:g}, sigma_abs {sigma_abs:g} "
                       f"(= {sigma_abs * 2 ** MLM_BITS:.2f} slots of a {MLM_BITS}-bit device)")
