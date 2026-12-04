@@ -54,6 +54,10 @@ parser.add_argument("--epochs-usup", type=int, default=5)            # unsupervi
 parser.add_argument("--epochs-sup", type=int, default=5)             # supervised (output layer) epochs
 parser.add_argument("--memristor_inference", type=int, default=1)    # 1: traces on memristors, 0: golden (digital) run
 parser.add_argument("--seed", type=int, default=88192386)            # engine RNG seed (Params.seed)
+# ---- Non-idealities (modelled in the engine, memmlm.h; SIMBRAIN definitions) ----
+parser.add_argument("--c2c_variation", type=int, default=0)          # 1: cycle-to-cycle variation on every device write
+parser.add_argument("--sigma_rel", type=float, default=None)         # its relative std (default: the device's sigma_relative)
+parser.add_argument("--sigma_abs", type=float, default=None)         # its absolute std in state units (default: sigma_absolute)
 args = parser.parse_args()
 N_TRAIN, N_TEST = args.train, args.test
 EPOCHS_USUP, EPOCHS_SUP = args.epochs_usup, args.epochs_sup
@@ -204,6 +208,9 @@ class BCPNNMNISTModel:
                0.001, float(DAC_BITS)]                                                 # taupdt = timestep/taup of the P traces (pyMNIST: 0.001)
         if any(MLM_DEVICES):                                                           # multi-device storage: devices per cell (Pi, Pj, Pji), bits, pulse cap
             dev += [float(n) for n in MLM_DEVICES] + [float(MLM_BITS), float(MLM_CAP)]
+            sigma_rel = d['sigma_relative'] if args.sigma_rel is None else args.sigma_rel
+            sigma_abs = d['sigma_absolute'] if args.sigma_abs is None else args.sigma_abs
+            dev += [float(args.c2c_variation), float(sigma_rel), float(sigma_abs), float(args.seed)]   # c2c on, stds, seed
         bands = {n: c['group_' + n].reshape(-1).astype(np.int32) for n in ('Pi', 'Pj', 'Pji')}
         vpos = {n: [float(q[0]) for q in v_pair[n].values()] for n in ('Pi', 'Pj', 'Pji')}
         vneg = {n: [float(q[1]) for q in v_pair[n].values()] for n in ('Pi', 'Pj', 'Pji')}
@@ -213,6 +220,11 @@ class BCPNNMNISTModel:
               f"| ADC {ADC_PRECISION} bits, DAC {DAC_BITS or 'continuous'} bits, full scale {adc_full_scale} | bands { {n: int(bands[n].max()) + 1 for n in bands} }")
         if any(MLM_DEVICES):
             print(f"multi-device storage: devices per cell Pi/Pj/Pji = {MLM_DEVICES}, {MLM_BITS}-bit ADC per device, pulse cap {MLM_CAP}")
+            if args.c2c_variation:
+                print(f"cycle-to-cycle variation: sigma_rel {sigma_rel:g}, sigma_abs {sigma_abs:g} "
+                      f"(= {sigma_abs * 2 ** MLM_BITS:.2f} slots of a {MLM_BITS}-bit device)")
+            else:
+                print("cycle-to-cycle variation: off")
 
 
     def _configure_ihprj(self):
